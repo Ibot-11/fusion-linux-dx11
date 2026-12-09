@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from runtime_fixture import make_runtime
 from unittest.mock import patch
@@ -365,6 +366,39 @@ int main(int argc, char **argv) {
         folder.mkdir(parents=True);(folder/'proton').touch()
         with patch.dict(os.environ,HOME=str(self.root)):
             self.assertEqual(proton.find('Proton - Experimental'),folder.resolve())
+
+    def test_launch_preserves_caller_lc_messages_and_redirects_stdin(self):
+        manager.fusion_runtime.bind(self.app, make_runtime(self.root / 'runtime'))
+        capture = self.root / 'launch-env.json'
+        launcher = self.app / 'launch.sh'
+        launcher.write_text(
+            f'#!/usr/bin/env python3\n'
+            f'import json, os, pathlib\n'
+            f'tmp = pathlib.Path("{capture}.tmp")\n'
+            f'tmp.write_text(json.dumps({{"lc_messages": os.environ.get("LC_MESSAGES"), "stdin": os.path.realpath("/proc/self/fd/0")}}))\n'
+            f'os.replace(tmp, "{capture}")\n'
+        )
+        launcher.chmod(0o755)
+        for caller_lc in (None, 'de_DE.UTF-8'):
+            with self.subTest(caller_lc=caller_lc):
+                capture.unlink(missing_ok=True)
+                env = {k: v for k, v in os.environ.items() if k != 'LC_MESSAGES'}
+                env['XDG_RUNTIME_DIR'] = str(self.root)
+                if caller_lc is not None:
+                    env['LC_MESSAGES'] = caller_lc
+                result = subprocess.run(
+                    ['python3', str(REPO / 'scripts/manager_backend.py'), '--target', str(self.app),
+                     '--repo', str(REPO), '--action', 'launch'],
+                    env=env, input='pipe-input\n', capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                deadline = time.monotonic() + 3.0
+                while not capture.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(capture.is_file(), 'launch.sh stub did not write capture file')
+                recorded = json.loads(capture.read_text())
+                self.assertEqual(recorded['lc_messages'], caller_lc)
+                self.assertEqual(recorded['stdin'], '/dev/null')
 
 
 if __name__=='__main__':unittest.main()

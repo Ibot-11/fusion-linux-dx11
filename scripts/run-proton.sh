@@ -49,6 +49,9 @@ if [[ "${1:-}" == --set-dpi ]]; then
     exit 2
   esac
   export WINEPREFIX="$STEAM_COMPAT_DATA_PATH/pfx"
+  if [[ -L "$WINEPREFIX/drive_c/windows/system32/kernel32.dll" && ! -e "$WINEPREFIX/drive_c/windows/system32/kernel32.dll" ]]; then
+    "$PROTON_DIR/proton" run cmd /c exit 0 >/dev/null 2>&1 || true
+  fi
   export LD_LIBRARY_PATH="$PROTON_DIR/files/lib/x86_64-linux-gnu:$PROTON_DIR/files/lib/i386-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   export WINEDLLPATH="$PROTON_DIR/files/lib/vkd3d:$PROTON_DIR/files/lib/wine${WINEDLLPATH:+:$WINEDLLPATH}"
   export WINENTSYNC=1 WINEESYNC=1 WINEFSYNC=1

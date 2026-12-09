@@ -26,6 +26,20 @@ import proton
 import fusion_scale
 import fusion_runtime
 
+_CALLER_LC_MESSAGES = None
+_LC_MESSAGES_OVERRIDDEN = False
+
+
+def launch_env():
+    """Return the environment for Fusion without the manager's LC_MESSAGES=C override."""
+    env = os.environ.copy()
+    if _LC_MESSAGES_OVERRIDDEN:
+        if _CALLER_LC_MESSAGES is None:
+            env.pop('LC_MESSAGES', None)
+        else:
+            env['LC_MESSAGES'] = _CALLER_LC_MESSAGES
+    return env
+
 
 def atomic(path, value):
     import tempfile
@@ -316,7 +330,8 @@ def action(args, app, repo):
         fusion_runtime.resolve(app)
         (app / 'logs').mkdir(exist_ok=True)
         with (app / 'logs/manager-launch.log').open('ab') as log:
-            subprocess.Popen([str(app / 'launch.sh')], stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            subprocess.Popen([str(app / 'launch.sh')], stdin=subprocess.DEVNULL, stdout=log,
+                             stderr=subprocess.STDOUT, start_new_session=True, env=launch_env())
         print('Starting Fusion. Log: logs/manager-launch.log.', flush=True)
     elif name == 'profile':
         closed()
@@ -384,6 +399,9 @@ def action(args, app, repo):
 
 
 def main():
+    global _CALLER_LC_MESSAGES, _LC_MESSAGES_OVERRIDDEN
+    _CALLER_LC_MESSAGES = os.environ.get('LC_MESSAGES')
+    _LC_MESSAGES_OVERRIDDEN = True
     # Keep tool output in the same language as the manager.
     os.environ['LC_MESSAGES'] = 'C'
     parser = argparse.ArgumentParser(description=__doc__)

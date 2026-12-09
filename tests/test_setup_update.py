@@ -733,6 +733,36 @@ class FusionScaleTests(unittest.TestCase):
         self.assertEqual(marker.read_text().strip(), 'ok')
         self.assertTrue(pinned.is_dir() and not pinned.is_symlink())
 
+    def test_run_proton_set_dpi_refreshes_dangling_prefix_symlinks_before_wine(self):
+        app = self.app
+        shutil.copy2(REPO / 'scripts/proton.py', app / 'proton.py')
+        shutil.copy2(REPO / 'scripts/fusion_runtime.py', app / 'fusion_runtime.py')
+        custom = self.root / 'CustomProton'
+        capture = self.root / 'dpi-calls'
+        recorder = ('#!/usr/bin/env python3\nimport json, os, sys\n'
+                    f'with open("{capture}", "a") as out:\n'
+                    '    out.write(json.dumps({"bin": os.path.basename(sys.argv[0]), "args": sys.argv[1:]}) + "\\n")\n')
+        for rel in ('proton', 'files/bin/wine'):
+            tool = custom / rel
+            tool.parent.mkdir(parents=True, exist_ok=True)
+            tool.write_text(recorder)
+            tool.chmod(0o755)
+        setup_runtime.fusion_runtime.bind(app, make_runtime(custom))
+        sys32 = self.prefix / 'pfx/drive_c/windows/system32'
+        sys32.mkdir(parents=True)
+        (sys32 / 'kernel32.dll').symlink_to(self.root / 'removed-runtime/files/lib/wine/x86_64-windows/kernel32.dll')
+        env = dict(os.environ, HOME=str(self.root), XDG_DATA_HOME=str(self.root / 'data'),
+                   FUSION_APP_DIR=str(app), FUSION_PREFIX_DIR='compatdata-exp-dx11')
+        result = subprocess.run(['bash', str(REPO / 'scripts/run-proton.sh'), '--set-dpi', '144'],
+                                env=env, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [json.loads(line) for line in capture.read_text().splitlines()]
+        self.assertEqual(calls[0], {'bin': 'proton', 'args': ['run', 'cmd', '/c', 'exit', '0']})
+        self.assertEqual([c['bin'] for c in calls[1:]], ['wine', 'wine'])
+        self.assertEqual([c['args'][2] for c in calls[1:]],
+                         ['HKEY_CURRENT_USER\\Control Panel\\Desktop',
+                          'HKEY_CURRENT_USER\\Software\\Wine\\Fonts'])
+
 
 if __name__ == '__main__':
     unittest.main()
