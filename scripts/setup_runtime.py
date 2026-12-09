@@ -38,6 +38,7 @@ RETIRED_RUNTIME_FILES = ("panel-fix.exe", "panel-fix.c", "libVkLayer_fusion_pres
 # Recognize the former generated configuration during migration without shipping
 # another active set of defaults alongside Proton-Fusion's profile.
 LEGACY_DXVK_SHA256 = "b67cad363b6e286e547b11bd8f185d1614a5593d757f88956c014cc39276a147"
+USER_PINNED_PARTS = ("Microsoft", "Internet Explorer", "Quick Launch", "User Pinned")
 MANAGED = (*RUNTIME_FILES, "processes.py", *RETIRED_RUNTIME_FILES,
            "vendor", "spacemouse", "dxvk.conf", "dxvk.conf.dist", "prefix-dir",
             "proton-version", "proton-path", "runtime-lock.json", "repo-state.json", "spacemouse-enabled", "fusion-manager", "gpu.conf")
@@ -177,6 +178,69 @@ def find_fusion(app, prefix):
     candidates = [path for path in users.glob("*/AppData/Local/Autodesk/webdeploy/production/*/Fusion360.exe")
                   if path.is_file() and not path.is_symlink()]
     return max(candidates, key=lambda p: p.stat().st_mtime) if candidates else None
+
+
+def _open_dir_nofollow(parent_fd, name):
+    return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+
+
+def ensure_user_pinned_folders(app, prefix):
+    """Pre-create Wine's User Pinned directory so Autodesk live updates succeed."""
+    app = Path(app)
+    valid_prefix(prefix)
+    with contextlib.ExitStack() as stack:
+        try:
+            cur_fd = os.open(app, os.O_RDONLY | os.O_DIRECTORY)
+        except FileNotFoundError:
+            return
+        stack.callback(os.close, cur_fd)
+        for part in (prefix, "pfx", "drive_c", "users"):
+            try:
+                cur_fd = _open_dir_nofollow(cur_fd, part)
+            except FileNotFoundError:
+                return
+            except OSError as error:
+                raise ValueError(f"Unsafe path component in Wine prefix: {part}") from error
+            stack.callback(os.close, cur_fd)
+        users_fd = cur_fd
+        for user in os.listdir(users_fd):
+            if user.lower() == "public":
+                continue
+            try:
+                user_fd = _open_dir_nofollow(users_fd, user)
+            except OSError:
+                continue
+            with contextlib.ExitStack() as user_stack:
+                user_stack.callback(os.close, user_fd)
+                roaming_fd = user_fd
+                missing_roaming = False
+                for part in ("AppData", "Roaming"):
+                    try:
+                        roaming_fd = _open_dir_nofollow(roaming_fd, part)
+                    except FileNotFoundError:
+                        missing_roaming = True
+                        break
+                    except OSError as error:
+                        raise ValueError(f"Unsafe path component in Wine profile: {part}") from error
+                    user_stack.callback(os.close, roaming_fd)
+                if missing_roaming:
+                    continue
+                target_fd = roaming_fd
+                for part in USER_PINNED_PARTS:
+                    try:
+                        target_fd = _open_dir_nofollow(target_fd, part)
+                    except FileNotFoundError:
+                        try:
+                            os.mkdir(part, 0o755, dir_fd=target_fd)
+                        except FileExistsError:
+                            pass
+                        try:
+                            target_fd = _open_dir_nofollow(target_fd, part)
+                        except OSError as error:
+                            raise ValueError(f"Unsafe path component in Wine profile: {part}") from error
+                    except OSError as error:
+                        raise ValueError(f"Unsafe path component in Wine profile: {part}") from error
+                    user_stack.callback(os.close, target_fd)
 
 
 def snapshot(app):
@@ -480,6 +544,7 @@ def _deploy(repo, app, prefix, spacemouse=False, update=False, desktop=True, ser
     if not update or not (app / "prefix-dir").exists():
         atomic_write(app / "prefix-dir", (prefix + "\n").encode(), 0o600)
     fusion_runtime.bind(app, runtime['path'])
+    ensure_user_pinned_folders(app, prefix)
     (app / "logs").mkdir(exist_ok=True)
     (app / "cache").mkdir(exist_ok=True)
     fusion = find_fusion(app, prefix)
@@ -636,6 +701,7 @@ def clean_install(app, prefix, selected_proton, spacemouse, installer, resume=No
             if not registry.is_file():
                 raise ValueError("Proton did not create user.reg; prefix initialization is incomplete.")
             patch_registry(registry, locked)
+            ensure_user_pinned_folders(app, prefix)
         save(state, "prefix-ready")
 
     if resume != "finish":

@@ -242,6 +242,28 @@ class RuntimeDeploymentTests(unittest.TestCase):
         self.assertIn('"other"="native"', text)
         self.assertNotIn('UseTakeFocus', text)
 
+    def test_deploy_creates_user_pinned_folders_and_skips_public(self):
+        users = self.app / 'custom-prefix/pfx/drive_c/users'
+        (users / 'steamuser/AppData/Roaming').mkdir(parents=True)
+        (users / 'Public/AppData/Roaming').mkdir(parents=True)
+        for update in (False, True):
+            with self.subTest(update=update):
+                shutil.rmtree(users / 'steamuser/AppData/Roaming/Microsoft', ignore_errors=True)
+                self.deploy(update=update)
+                pinned = users / 'steamuser/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned'
+                self.assertTrue(pinned.is_dir() and not pinned.is_symlink())
+                self.assertFalse((users / 'Public/AppData/Roaming/Microsoft').exists())
+
+    def test_ensure_user_pinned_folders_refuses_symlinked_intermediate_directory(self):
+        roaming = self.app / 'custom-prefix/pfx/drive_c/users/steamuser/AppData/Roaming'
+        roaming.mkdir(parents=True)
+        outside = self.root / 'outside'
+        outside.mkdir()
+        (roaming / 'Microsoft').symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, 'Unsafe path component'):
+            setup_runtime.ensure_user_pinned_folders(self.app, 'custom-prefix')
+        self.assertEqual(list(outside.iterdir()), [])
+
     def test_running_fusion_prevents_any_deployment(self):
         with patch.object(setup_runtime, 'fusion_running', return_value=True):
             with self.assertRaises(ValueError):
@@ -685,6 +707,31 @@ class FusionScaleTests(unittest.TestCase):
         result = subprocess.run(['bash', str(app / 'launch.sh')], env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls.read_text().splitlines(), ['--set-dpi 144', str(self.fusion)])
+
+    def test_launcher_creates_user_pinned_folder_before_running_fusion(self):
+        app = self.app
+        shutil.copy2(REPO / 'scripts/fusion_runtime.py', app / 'fusion_runtime.py')
+        setup_runtime.fusion_runtime.bind(app, make_runtime(self.root / 'runtime'))
+        shutil.copy2(REPO / 'scripts/launch.sh', app / 'launch.sh')
+        (app / 'browser-listener.py').write_text('')
+        roaming = self.prefix / 'pfx/drive_c/users/steamuser/AppData/Roaming'
+        roaming.mkdir(parents=True)
+        pinned = roaming / 'Microsoft/Internet Explorer/Quick Launch/User Pinned'
+        marker = self.root / 'pinned-existed'
+        (app / 'run-proton.sh').write_text(
+            f'#!/bin/sh\ntest -d "{pinned}" && echo ok > "{marker}"\n')
+        (app / 'run-proton.sh').chmod(0o755)
+        commands = self.root / 'commands'
+        commands.mkdir()
+        (commands / 'powerprofilesctl').write_text('#!/bin/sh\nexit 1\n')
+        (commands / 'powerprofilesctl').chmod(0o755)
+        env = dict(os.environ, FUSION_APP_DIR=str(app), HOME=str(self.root), XDG_CONFIG_HOME=str(self.root / 'config'),
+                   PATH=str(commands) + ':' + os.environ['PATH'])
+        env.pop('FUSION_LANGUAGE', None)
+        result = subprocess.run(['bash', str(app / 'launch.sh')], env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(marker.read_text().strip(), 'ok')
+        self.assertTrue(pinned.is_dir() and not pinned.is_symlink())
 
 
 if __name__ == '__main__':

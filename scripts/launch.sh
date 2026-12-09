@@ -76,6 +76,43 @@ if [[ -z "$FUSION" ]]; then
   exit 1
 fi
 
+python3 - "$APP_DIR/$PREFIX_DIR/pfx" <<'PY' || true
+import contextlib, os, sys
+
+flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+with contextlib.ExitStack() as stack:
+    try:
+        fd = os.open(sys.argv[1], flags)
+        stack.callback(os.close, fd)
+        for part in ("drive_c", "users"):
+            fd = os.open(part, flags, dir_fd=fd)
+            stack.callback(os.close, fd)
+    except OSError:
+        sys.exit(0)
+    for user in os.listdir(fd):
+        if user.lower() == "public":
+            continue
+        try:
+            with contextlib.ExitStack() as user_stack:
+                cur = os.open(user, flags, dir_fd=fd)
+                user_stack.callback(os.close, cur)
+                for part in ("AppData", "Roaming"):
+                    cur = os.open(part, flags, dir_fd=cur)
+                    user_stack.callback(os.close, cur)
+                for part in ("Microsoft", "Internet Explorer", "Quick Launch", "User Pinned"):
+                    try:
+                        cur = os.open(part, flags, dir_fd=cur)
+                    except FileNotFoundError:
+                        try:
+                            os.mkdir(part, 0o755, dir_fd=cur)
+                        except FileExistsError:
+                            pass
+                        cur = os.open(part, flags, dir_fd=cur)
+                    user_stack.callback(os.close, cur)
+        except OSError:
+            continue
+PY
+
 mkdir -p "$APP_DIR/logs"
 
 fusion_language="${FUSION_LANGUAGE:-}"

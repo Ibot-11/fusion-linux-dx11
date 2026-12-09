@@ -61,6 +61,7 @@ class CleanInstallTests(unittest.TestCase):
         registry.parent.mkdir(parents=True, exist_ok=True)
         registry.write_text('WINE REGISTRY Version 2\n\n[Control Panel\\\\Desktop] 1\n'
                             '"UseTakeFocus"="N"\n"DragWidth"="4"\n"Other"="keep"\n')
+        (self.app / 'custom/pfx/drive_c/users/user/AppData/Roaming').mkdir(parents=True, exist_ok=True)
 
     def popen(self, command, **kwargs):
         if command[-1].endswith('browser-listener.py'):
@@ -103,6 +104,8 @@ class CleanInstallTests(unittest.TestCase):
         self.assertEqual(self.events[1][2]['FUSION_APP_DIR'], str(self.app))
         self.assertEqual(self.state()['phase'], 'complete')
         self.assertTrue(self.listener.terminated)
+        pinned = self.app / 'custom/pfx/drive_c/users/user/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned'
+        self.assertTrue(pinned.is_dir() and not pinned.is_symlink())
 
     def test_nonempty_target_is_never_modified(self):
         data = self.app / 'my-document'
