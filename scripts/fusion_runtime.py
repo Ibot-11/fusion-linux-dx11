@@ -7,8 +7,13 @@ import os
 from pathlib import Path
 import tempfile
 
-FEATURES = ('child_damage', 'managed_qt_panels', 'bcp47_user_languages', 'profile_defaults')
+# x11_xshm_no_user_lock: no Xlib deadlock when a sketch opens (Proton-Fusion 0006).
+# winsock_write_rearm: no 1 s stall per send in cloud uploads (0007, ships its own wineserver).
+# Older builds lack these fixes and are refused rather than used as a fallback.
+FEATURES = ('child_damage', 'managed_qt_panels', 'bcp47_user_languages', 'profile_defaults',
+            'x11_xshm_no_user_lock', 'winsock_write_rearm')
 PAYLOAD = ('proton', 'fusion/__init__.py', 'fusion/profile.py', 'fusion/dxvk.conf',
+           'files/bin/wineserver',
            'files/lib/wine/x86_64-unix/win32u.so',
            'files/lib/wine/x86_64-unix/winex11.so',
            'files/lib/wine/x86_64-windows/bcp47langs.dll')

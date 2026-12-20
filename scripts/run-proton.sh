@@ -42,6 +42,44 @@ export WINEDEBUG="${WINEDEBUG--all}"
 
 mkdir -p "$STEAM_COMPAT_DATA_PATH" "$DXVK_LOG_PATH"
 
+# A wineserver from another runtime can outlive Fusion in this prefix (Autodesk's
+# ADPClientService.exe keeps it running). Fusion would then attach to it and miss
+# the server-side fixes of the pinned runtime, so stop it while Fusion is closed.
+fusion_running() {
+  # Match argv[0] only: this script's own arguments name Fusion360.exe as well.
+  local cmdline argv0
+  for cmdline in /proc/[0-9]*/cmdline; do
+    IFS= read -r -d '' argv0 < "$cmdline" 2>/dev/null || continue
+    [[ "$argv0" == *[\\/]Fusion360.exe ]] && return 0
+  done
+  return 1
+}
+stop_foreign_wineserver() {
+  local prefix="$STEAM_COMPAT_DATA_PATH/pfx" expected dev ino server_dir pid exe
+  [[ -d "$prefix" ]] || return 0
+  expected="$(readlink -f -- "$PROTON_DIR/files/bin/wineserver")" || return 0
+  read -r dev ino < <(stat -L -c '%d %i' -- "$prefix") || return 0
+  server_dir="$(printf 'server-%x-%x' "$dev" "$ino")"
+  for pid in $(pgrep -u "$(id -u)" -x wineserver || true); do
+    [[ "$(readlink "/proc/$pid/cwd" 2>/dev/null)" == */"$server_dir" ]] || continue
+    exe="$(readlink -f "/proc/$pid/exe" 2>/dev/null)" || continue
+    [[ "$exe" != "$expected" ]] || return 0
+    if fusion_running; then
+      echo "Warning: Fusion is running on another runtime's wineserver ($exe); close Fusion to switch to $PROTON_DIR." >&2
+      return 0
+    fi
+    echo "Stopping wineserver of a previous runtime: $exe" >&2
+    WINEPREFIX="$prefix" "$exe" -k 2>/dev/null || true
+    for _ in $(seq 50); do
+      kill -0 "$pid" 2>/dev/null || return 0
+      sleep 0.2
+    done
+    echo "Warning: the previous wineserver ($pid) did not exit." >&2
+    return 0
+  done
+}
+stop_foreign_wineserver
+
 if [[ "${1:-}" == --set-dpi ]]; then
   DPI="${2:-}"
   case "$DPI" in 96|120|144|168|192) ;; *)
